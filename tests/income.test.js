@@ -1,0 +1,30 @@
+const NOW=require("./clock.js");
+const {chromium}=require('playwright');let P;const S=__dirname+'/out/';
+const mock=()=>{const st=JSON.parse(sessionStorage.st||'{}');let cb;const merge=(a,b)=>{for(const k in b)a[k]=b[k]&&typeof b[k]=='object'&&a[k]&&typeof a[k]=='object'?merge({...a[k]},b[k]):b[k];return a};
+const fire=()=>{sessionStorage.st=JSON.stringify(st);cb({docs:Object.keys(st).map(id=>({id,exists:true,data:()=>JSON.parse(JSON.stringify(st[id]))})),metadata:{fromCache:false}})};
+window.claude={use:async n=>n=='user'?{id:async()=>'u1'}:n=='assets'?{upload:async f=>({id:'file12345678'}),delete:async i=>{window.gone=i;return{deleted:true}}}:n=='downloads'?{save:async f=>{window.saved=f}}:{collection:p=>({onSnapshot(f){cb=f;setTimeout(fire,20)},doc:k=>({async set(d){st[k]=d;fire()},async update(d){if(!st[k])throw{code:'invalid_argument'};st[k]=merge({...st[k]},d);fire()},async delete(){delete st[k];fire()}})})}}};
+(async()=>{const b=await chromium.launch(),ok=(n,c,x='')=>console.log(c?'ok  ':'FAIL',n,c?'':x);
+const c=await b.newContext({viewport:{width:1200,height:900},locale:'en-US'});const p=await c.newPage();await p.clock.setFixedTime(new Date(NOW));P=p;p.setDefaultTimeout(5000);p.on('pageerror',e=>console.log('ERR',e.message));
+const go=async v=>{await p.evaluate(v=>location.hash=v,v);await p.waitForTimeout(60)};await p.addInitScript(mock);await p.goto('http://localhost:8765/index.html');await p.waitForSelector('#e1');await p.screenshot({path:S+'empty.png'});
+
+const h=()=>p.textContent('h1'),txt=()=>p.textContent('#v-main');
+const fill=async o=>{for(const [a,v] of Object.entries(o)){const e=p.locator('#f_'+a);if(await e.evaluate(e=>e.tagName)=='SELECT')await e.selectOption(v);else await e.fill(v)}};
+const save=async()=>{await p.click('#ok');await p.waitForFunction(()=>!document.querySelector('dialog').open)};
+// a pay day saved by the earlier version
+await p.evaluate(()=>{sessionStorage.st=JSON.stringify({bills:{items:{old:{t:'i',n:'Old pay',a:100000,day:3,yearly:false,mon:0,c:'Salary',from:'2026-10'},oy:{t:'i',n:'Yearly bonus',a:50000,day:9,yearly:true,mon:3,c:'Salary',from:'2026-10'},rent:{t:'e',n:'Rent',a:20000,day:1,yearly:false,mon:0,c:'Housing',from:'2026-10'}}}})});
+await p.reload();await go('income');ok('old pay day kept',/Old pay/.test(await txt())&&!/Rent(?! )/.test(await txt()),await txt());
+ok('old yearly not due',/Yearly bonus.*Not due this month/s.test(await txt()));
+await p.click('[data-kind=income][data-id=oy]');ok('old yearly date',await p.inputValue('#f_next')=='2027-03-09'&&await p.inputValue('#f_step')=='12',await p.inputValue('#f_next'));await p.click('#cancel');
+await go('bills');ok('bills only spending',!/Old pay/.test(await txt())&&/Rent/.test(await txt()));
+await go('income');await p.click('#add-income');await fill({n:'Shares <b>',c:'Dividends',a:'90',step:'3',next:'2026-12-10',gross:'50'});await p.click('#ok');ok('gross check',/before deductions/.test(await p.textContent('.err')));await p.fill('#f_gross','100');await save();
+ok('escaped+deduct',/Shares <b>/.test(await txt())&&/10% deducted from \$100/.test(await txt()));ok('expected',/\$1,090 more expected/.test(await txt()),await p.textContent('.top p'));
+await p.click('[data-kind=recv][data-id=old]');await p.fill('#a','1100');await save();ok('variance',/\$1,100 received in December/.test(await h())&&/\$100 more than expected/.test(await txt()),await txt());
+ok('no double record',await p.locator('[data-kind=recv][data-id=old]').count()==0);
+await p.click('#undo');await p.waitForFunction(()=>/No income/.test(document.querySelector('h1').textContent));ok('undo',true);
+await p.click('#mn');ok('quarterly skips Jan',/Shares <b>.*Not due this month/s.test(await txt()));await p.click('#mn');await p.click('#mn');ok('quarterly in Mar',/Shares <b>.*Expected Wed, Mar 10/s.test(await txt())&&/Yearly bonus.*Expected Tue, Mar 9/s.test(await txt()),await txt());
+await go('income');for(let i=0;i<3;i++)await p.click('#mp');
+await p.click('#add-income');await fill({n:'Gigs',c:'Freelance',step:'0'});await save();await p.locator('.cat',{hasText:'Gigs'}).getByText('Record',{exact:true}).click();await p.fill('#a','250');await save();ok('irregular',/\$250 received/.test(await h()),await h());
+await go('overview');ok('overview money in',/\$250/.test(await p.textContent('.figs')));
+await p.click('[data-act=pay][data-id=old]');await p.waitForFunction(()=>/1,250/.test(document.querySelector('.figs').textContent));ok('overview one-tap receive',true);
+await go('risk');await p.click('#rk');ok('income feeds checkup',await p.inputValue('#f_inc')=='1071.67',await p.inputValue('#f_inc'));
+await b.close()})().catch(async e=>{console.log('CRASH',e.message.slice(0,300));process.exit(1)});
